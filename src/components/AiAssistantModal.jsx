@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Sparkles, Bot, X, Send, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { geminiService } from '../services/geminiService';
+import { obtenerReferenciaNutricional } from '../data/cropNutrition';
 
 export default function AiAssistantModal({ isOpen, onClose, modulo, contexto }) {
   const [consulta, setConsulta] = useState('');
@@ -11,13 +12,16 @@ export default function AiAssistantModal({ isOpen, onClose, modulo, contexto }) 
   if (!isOpen) return null;
 
   const ejecutarConsulta = async (promptPersonalizado = '') => {
+    const pregunta = promptPersonalizado || consulta;
+    if (geminiService.getApiKey() && navigator.onLine &&
+      !confirm('Se enviará tu consulta a Google Gemini junto con el contexto técnico que puedes revisar en esta ventana. ¿Continuar?')) return;
     setCargando(true);
     setErrorMsg(null);
     try {
       const res = await geminiService.consultarAsistente({
         modulo,
         contexto,
-        promptUsuario: promptPersonalizado || consulta
+        promptUsuario: pregunta
       });
 
       if (res.exito) {
@@ -49,6 +53,14 @@ export default function AiAssistantModal({ isOpen, onClose, modulo, contexto }) 
       ];
     }
     if (modulo === 'fertirriego') {
+      const referencia = obtenerReferenciaNutricional(contexto);
+      if (referencia) {
+        return [
+          `¿Qué debo revisar para fertilizar ${referencia.nombre.toLowerCase()} en la etapa actual?`,
+          '¿Qué mediciones y análisis hacen falta para ajustar el plan de este lote?',
+          '¿Cómo adapto la fertilización al suelo o sustrato y al agua de riego?'
+        ];
+      }
       return [
         'Auditar separación Tanque A y Tanque B (incompatibilidad Ca)',
         'Calcular CE objetivo y balance K/Ca para floración',
@@ -83,7 +95,7 @@ export default function AiAssistantModal({ isOpen, onClose, modulo, contexto }) 
               <div className="flex items-center gap-1.5">
                 <h3 className="font-bold text-sm sm:text-base leading-tight">Asistente Virtual Agronómico</h3>
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/30 text-emerald-200 border border-emerald-400/30">
-                  {geminiService.getModel() === 'gemini-4.0-aragon' ? '🚀 Gemini 4.0 Aragon' : geminiService.getModel()}
+                  {geminiService.getModel()}
                 </span>
               </div>
               <p className="text-[11px] text-emerald-200/90">
@@ -109,6 +121,12 @@ export default function AiAssistantModal({ isOpen, onClose, modulo, contexto }) 
 
         {/* Cuerpo de Respuestas y Conversación */}
         <div className="p-4 overflow-y-auto flex-1 text-sm space-y-3">
+          {geminiService.getApiKey() && (
+            <details className="rounded-lg border border-slate-200 p-2 text-xs">
+              <summary>Contexto técnico que se enviará a Google Gemini</summary>
+              <pre className="mt-2 whitespace-pre-wrap break-words">{JSON.stringify(contexto ?? {}, null, 2)}</pre>
+            </details>
+          )}
           {errorMsg && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-800 text-xs">
               <p className="font-bold mb-0.5">Nota de conexión:</p>

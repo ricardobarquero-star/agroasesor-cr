@@ -37,6 +37,28 @@ function getDB() {
 }
 
 export const photoStorageService = {
+  async exportarFotos() {
+    const db = await getDB();
+    if (!db) throw new Error('No se pudo abrir el almacenamiento de fotos.');
+    return new Promise((resolve, reject) => {
+      const solicitud = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll();
+      solicitud.onsuccess = () => resolve(solicitud.result);
+      solicitud.onerror = () => reject(solicitud.error);
+    });
+  },
+
+  async importarFotos(fotos) {
+    const db = await getDB();
+    if (!db) throw new Error('No se pudo abrir el almacenamiento de fotos.');
+    return new Promise((resolve, reject) => {
+      const transaccion = db.transaction(STORE_NAME, 'readwrite');
+      transaccion.oncomplete = () => resolve();
+      transaccion.onabort = () => reject(transaccion.error || new Error('No se pudieron restaurar las fotos.'));
+      const almacen = transaccion.objectStore(STORE_NAME);
+      for (const foto of fotos) almacen.put(foto);
+    });
+  },
+
   /**
    * Comprimir y reducir resolución de imagen a tamaño óptimo para teléfono móvil y reporte
    * @param {string|File|Blob} input - DataURL o Blob de imagen
@@ -169,7 +191,7 @@ export const photoStorageService = {
   async sincronizarFotosVisita(visita) {
     if (!visita || !visita.hallazgos) return;
     for (const h of visita.hallazgos) {
-      if (h.fotoAnotada && h.id) {
+      if (h.id && /^data:image\//i.test(h.fotoAnotada || '')) {
         await this.guardarFoto(h.id, h.fotoAnotada);
       }
     }

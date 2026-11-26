@@ -8,7 +8,7 @@ import html2canvas from 'html2canvas-pro';
 import jsPDF from 'jspdf';
 import { crAgroDatabase } from '../data/crAgroDatabase';
 import { storageService } from '../services/storageService';
-import { calcularDosisDual } from '../utils/doseCalculator';
+import { obtenerDosisDeLinea } from '../utils/doseCalculator';
 import { agroEpidemiologyService } from '../services/agroEpidemiologyService';
 import { calcularNutrientesTotales, calcularDetalleCuadroFertilizacion, normalizarSalDosisUnidad } from '../services/nutritionCalculatorService';
 import { digitalReportService } from '../services/digitalReportService';
@@ -489,12 +489,12 @@ export default function ReportModule({ visita, onOpenAi: _onOpenAi, onNavegarTab
         targetClienteId = matchFinca.id;
       } else {
         const prodNombre = (productor.nombre || '').trim().toLowerCase();
-        const matchNombre = todosClientes.find(c => c.nombre && c.nombre.trim().toLowerCase().includes(prodNombre));
-        targetClienteId = matchNombre ? matchNombre.id : (todosClientes[0]?.id || 'cli-001');
+        const coincidencias = todosClientes.filter(c => prodNombre && c.nombre?.trim().toLowerCase() === prodNombre);
+        if (coincidencias.length === 1) targetClienteId = coincidencias[0].id;
       }
-      if (visita) {
-        visita.clienteId = targetClienteId;
-        storageService.guardarVisitaActiva(visita);
+      if (!targetClienteId) {
+        if (!silencioso) alert('Selecciona una visita asociada a un cliente para archivar el informe.');
+        return null;
       }
     }
 
@@ -520,13 +520,17 @@ export default function ReportModule({ visita, onOpenAi: _onOpenAi, onNavegarTab
       datosVisitaSnapshot: datosDigital,
       resumenWhatsApp: generarTextoCompletoWhatsApp()
     };
-    storageService.guardarReporteEnExpediente(targetClienteId, nuevoReporte);
+    const guardado = storageService.guardarReporteEnExpediente(targetClienteId, nuevoReporte);
+    if (!guardado) {
+      alert('No se pudo archivar el informe. El historial anterior se conserva.');
+      return null;
+    }
     refrescarExpediente();
     if (!silencioso) {
       setGuardadoEnExpediente(true);
       setTimeout(() => setGuardadoEnExpediente(false), 3500);
     }
-    return nuevoReporte;
+    return guardado;
   };
 
   // Imprimir nativo con alta calidad (Vectorial y sin cortes)
@@ -879,10 +883,8 @@ export default function ReportModule({ visita, onOpenAi: _onOpenAi, onNavegarTab
           (s.aplicaciones || []).forEach(app => {
             msg += `▸ *${app.nombre}* [${app.volumenTanque}]:\n`;
             (app.ordenMezcla || []).forEach(l => {
-              const dual = calcularDosisDual(l.dosis || '');
-              const dL = l.dosisLitro || dual.dosisLitro;
-              const dE = l.dosisEstanon || dual.dosisEstanon;
-              msg += `  ${l.orden}. ${l.producto} - *${dL}* [Estañón: *${dE}*] (${l.fracIrac || l.tipo})\n`;
+              const { dosisLitro: dL, dosisEstanon: dE, notaDosis } = obtenerDosisDeLinea(l);
+              msg += `  ${l.orden}. ${l.producto} - ${notaDosis || `*${dL}* [Estañón: *${dE}*]`} (${l.fracIrac || l.tipo})\n`;
             });
           });
         }
@@ -1826,9 +1828,7 @@ export default function ReportModule({ visita, onOpenAi: _onOpenAi, onNavegarTab
                         {/* LISTA SECUENCIAL DE MEZCLA CON DOBLE DOSIS DESTACADA */}
                         <div className="space-y-2">
                           {(app.ordenMezcla || []).map((l, li) => {
-                            const dual = calcularDosisDual(l.dosis || '');
-                            const dL = l.dosisLitro || dual.dosisLitro;
-                            const dE = l.dosisEstanon || dual.dosisEstanon;
+                            const { dosisLitro: dL, dosisEstanon: dE, notaDosis } = obtenerDosisDeLinea(l);
                             return (
                               <div key={li} className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs space-y-1.5">
                                 <div className="flex items-start justify-between gap-2">
@@ -1840,6 +1840,7 @@ export default function ReportModule({ visita, onOpenAi: _onOpenAi, onNavegarTab
                                       <strong className="font-headline text-slate-900 text-sm sm:text-base block">
                                         {l.producto}
                                       </strong>
+                                      {notaDosis && <p className="text-xs text-amber-800">{notaDosis}</p>}
                                       {l.registroSfe && (
                                         <span className="font-mono text-[10px] text-[#00652c] font-bold block">
                                           🏛️ {l.registroSfe}
@@ -2910,9 +2911,7 @@ export default function ReportModule({ visita, onOpenAi: _onOpenAi, onNavegarTab
                                 </thead>
                                 <tbody className="divide-y divide-[#eaedff] font-mono text-[9.5px]">
                                   {(app.ordenMezcla || []).map((l, lIdx) => {
-                                    const dual = calcularDosisDual(l.dosis || '');
-                                    const dLitro = l.dosisLitro || dual.dosisLitro;
-                                    const dEstanon = l.dosisEstanon || dual.dosisEstanon;
+                                    const { dosisLitro: dLitro, dosisEstanon: dEstanon, notaDosis } = obtenerDosisDeLinea(l);
                                     return (
                                       <tr key={lIdx} className="hover:bg-slate-50/50">
                                         <td className="py-1 px-1.5 text-center font-bold text-slate-400">
@@ -2920,6 +2919,7 @@ export default function ReportModule({ visita, onOpenAi: _onOpenAi, onNavegarTab
                                         </td>
                                         <td className="py-1 px-1.5 font-headline font-bold text-[#131b2e]">
                                           <span>{l.producto}</span>
+                                          {notaDosis && <span className="block">{notaDosis}</span>}
                                           {l.registroSfe && (
                                             <span className="block font-mono text-[8px] font-bold text-[#00652c]">
                                               🏛️ {l.registroSfe}

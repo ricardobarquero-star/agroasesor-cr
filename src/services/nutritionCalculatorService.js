@@ -4,6 +4,8 @@
  * Criterio agronómico profesional: Ing. Agr. Ricardo Manuel Barquero Chacón (Col. 5896).
  */
 
+import { obtenerReferenciaNutricional } from '../data/cropNutrition.js';
+
 // Composición nutricional estequiométrica de fertilizantes solubles de Costa Rica
 export const FERTILIZANTES_QUIMICA = {
   // --- FUENTES DE NITRÓGENO Y CALCIO ---
@@ -681,6 +683,15 @@ export function proponerFormulaDosatron({
  * Analiza la fórmula propuesta con respecto a la etapa fenológica y al objetivo de fertilización
  */
 export function auditarObjetivoFenologico({ cultivo = '', etapaFenologica = '', objetivoFertilizacion = '', metricas }) {
+  const referencia = obtenerReferenciaNutricional({ cultivoNombre: cultivo });
+  if (referencia) {
+    return {
+      estadoBalance: 'orientativo',
+      sugerencias: [`Para ajustar la fórmula hacen falta los datos del lote. ${referencia.datos}`],
+      observaciones: referencia.etapas.map(({ nombre, criterio }) => `${nombre}: ${criterio}`),
+      justificacion: `${referencia.alcance} Fuente: ${referencia.fuente} (${referencia.url}).`
+    };
+  }
   const sugerencias = [];
   const observaciones = [];
   let estadoBalance = 'adecuado';

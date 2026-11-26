@@ -1,6 +1,6 @@
-import { crAgroDatabase } from '../data/crAgroDatabase';
-import { FORMULAS_FERTIRRIEGO_BASE, SUPLEMENTOS_FERTIRRIEGO_CR } from '../data/fertigationPrograms';
-import { photoStorageService } from './photoStorageService';
+import { crAgroDatabase } from '../data/crAgroDatabase.js';
+import { FORMULAS_FERTIRRIEGO_BASE, SUPLEMENTOS_FERTIRRIEGO_CR } from '../data/fertigationPrograms.js';
+import { photoStorageService } from './photoStorageService.js';
 
 const STORAGE_KEYS = {
   CLIENTES: 'agroasesor_clientes_db_v2',
@@ -516,41 +516,16 @@ export const storageService = {
       historial.unshift(visita);
     }
 
-    try {
-      localStorage.setItem(STORAGE_KEYS.VISITAS, JSON.stringify(historial));
-      localStorage.setItem(STORAGE_KEYS.VISITA_ACTUAL_ID, visita.id);
-    } catch (err) {
-      console.warn('QuotaExceeded al guardar historial en localStorage, protegiendo visita activa:', err);
-      // Aliviar cuota de 5MB en Safari: remover fotos en base64 de visitas históricas anteriores
-      const historialAligerado = historial.map(v => {
-        if (v.id === visita.id) return v;
-        return {
-          ...v,
-          hallazgos: (v.hallazgos || []).map(h => ({
-            ...h,
-            fotoAnotada: h.fotoAnotada ? 'cached_in_indexeddb' : null
-          }))
-        };
-      });
+    // Al fallar la escritura, se conserva el historial anterior completo.
+    localStorage.setItem(STORAGE_KEYS.VISITAS, JSON.stringify(historial));
+    localStorage.setItem(STORAGE_KEYS.VISITA_ACTUAL_ID, visita.id);
 
-      try {
-        localStorage.setItem(STORAGE_KEYS.VISITAS, JSON.stringify(historialAligerado));
-        localStorage.setItem(STORAGE_KEYS.VISITA_ACTUAL_ID, visita.id);
-      } catch (err2) {
-        console.error('Almacenamiento crítico, persistiendo visita activa prioritaria:', err2);
-        try {
-          localStorage.setItem(STORAGE_KEYS.VISITAS, JSON.stringify([visita]));
-          localStorage.setItem(STORAGE_KEYS.VISITA_ACTUAL_ID, visita.id);
-        } catch (err3) {
-          console.error('Fallo final de cuota localStorage:', err3);
-        }
-      }
-    }
 
-    // Asegurar persistencia de fotos en IndexedDB
-    if (typeof window !== 'undefined' && visita.hallazgos && visita.hallazgos.length > 0) {
-      photoStorageService.sincronizarFotosVisita(visita).catch(() => {});
+    // Mantener las fotos disponibles para los lectores que consultan IndexedDB.
+    if (visita.hallazgos?.length) {
+      photoStorageService.sincronizarFotosVisita(visita).catch(console.warn);
     }
+    return visita;
   },
 
   setVisitaActivaId(visitaId) {
@@ -746,14 +721,11 @@ export const storageService = {
       // Intentar resolver por nombre de productor
       if (!cId && nuevoReporte.productorNombre) {
         const norm = nuevoReporte.productorNombre.trim().toLowerCase();
-        const cliNombre = clientes.find(c => c.nombre && c.nombre.trim().toLowerCase().includes(norm));
-        if (cliNombre) cId = cliNombre.id;
-      }
-      // Fallback al primer cliente registrado
-      if (!cId && clientes.length > 0) {
-        cId = clientes[0].id;
+        const coincidencias = clientes.filter(c => norm && c.nombre?.trim().toLowerCase() === norm);
+        if (coincidencias.length === 1) cId = coincidencias[0].id;
       }
     }
+    if (!cId) return null;
 
     try {
       const reporteSanitizado = this.sanitizarReporteParaExpediente(nuevoReporte);
@@ -780,32 +752,7 @@ export const storageService = {
         reportes.unshift(reporteCompleto);
       }
 
-      // Guardar con manejo de cuota progresiva
-      const guardarConLimite = (lista) => {
-        try {
-          localStorage.setItem(STORAGE_KEYS.REPORTES_EXPEDIENTE, JSON.stringify(lista));
-          return true;
-        } catch (err) {
-          console.warn('Quota warning en localStorage, optimizando reportes...', err);
-          return false;
-        }
-      };
-
-      // 1. Guardar hasta 60 reportes completos
-      let guardado = guardarConLimite(reportes.slice(0, 60));
-      // 2. Si falla cuota, guardar 30 reportes
-      if (!guardado) {
-        guardado = guardarConLimite(reportes.slice(0, 30));
-      }
-      // 3. Si aún falla, remover datosVisitaSnapshot de reportes históricos > 3
-      if (!guardado) {
-        const ultraCompactos = reportes.slice(0, 20).map((r, i) => {
-          if (i < 3) return r;
-          const { datosVisitaSnapshot, ...resto } = r;
-          return resto;
-        });
-        guardado = guardarConLimite(ultraCompactos);
-      }
+      localStorage.setItem(STORAGE_KEYS.REPORTES_EXPEDIENTE, JSON.stringify(reportes));
 
       return reporteCompleto;
     } catch (e) {
@@ -913,15 +860,19 @@ export const storageService = {
   // ==========================================
   // EXPORTACIÓN E IMPORTACIÓN DE RESPALDOS JSON
   // ==========================================
-  exportarRespaldoJSON() {
+  async exportarRespaldoJSON() {
     const data = {
-      version: '2.3',
+      version: '3.0',
       fechaExportacion: new Date().toISOString(),
       autor: 'Ricardo Manuel Barquero Chacón',
       perfil: this.getPerfilIngeniero(),
       clientes: this.getClientes(),
       visitas: this.getHistorialVisitas(),
-      catalogoPersonalizado: this.getCatalogoPersonalizado()
+      catalogoPersonalizado: this.getCatalogoPersonalizado(),
+      reportesExpediente: JSON.parse(localStorage.getItem(STORAGE_KEYS.REPORTES_EXPEDIENTE) ?? '[]'),
+      formulasPredefinidas: JSON.parse(localStorage.getItem(STORAGE_KEYS.FORMULAS_PREDEFINIDAS) ?? '[]'),
+      visitaActivaId: localStorage.getItem(STORAGE_KEYS.VISITA_ACTUAL_ID),
+      fotos: await photoStorageService.exportarFotos()
     };
 
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -937,21 +888,56 @@ export const storageService = {
   },
 
 
-  importarRespaldoJSON(jsonString) {
+  async importarRespaldoJSON(jsonString) {
+    const anteriores = new Map();
     try {
       const data = JSON.parse(jsonString);
-      if (!data.clientes || !data.visitas) {
-        return { exito: false, error: 'Formato de respaldo no válido.' };
+      if (!Array.isArray(data?.clientes) || !Array.isArray(data?.visitas)) {
+        throw new Error('El respaldo debe contener listas de clientes y visitas.');
       }
-      if (data.perfil) localStorage.setItem(STORAGE_KEYS.PERFIL_INGENIERO, JSON.stringify(data.perfil));
-      if (data.clientes) localStorage.setItem(STORAGE_KEYS.CLIENTES, JSON.stringify(data.clientes));
-      if (data.visitas) localStorage.setItem(STORAGE_KEYS.VISITAS, JSON.stringify(data.visitas));
-      if (data.catalogoPersonalizado) localStorage.setItem(STORAGE_KEYS.CATALOGO_PERSONALIZADO, JSON.stringify(data.catalogoPersonalizado));
-      if (data.reportesExpediente) localStorage.setItem(STORAGE_KEYS.REPORTES_EXPEDIENTE, JSON.stringify(data.reportesExpediente));
-      if (data.formulasPredefinidas) localStorage.setItem(STORAGE_KEYS.FORMULAS_PREDEFINIDAS, JSON.stringify(data.formulasPredefinidas));
+      const campos = [
+        ['perfil', STORAGE_KEYS.PERFIL_INGENIERO, false],
+        ['clientes', STORAGE_KEYS.CLIENTES, true],
+        ['visitas', STORAGE_KEYS.VISITAS, true],
+        ['catalogoPersonalizado', STORAGE_KEYS.CATALOGO_PERSONALIZADO, false],
+        ['reportesExpediente', STORAGE_KEYS.REPORTES_EXPEDIENTE, true],
+        ['formulasPredefinidas', STORAGE_KEYS.FORMULAS_PREDEFINIDAS, true]
+      ];
+      const cambios = new Map();
+      for (const [campo, clave, lista] of campos) {
+        if (!(campo in data)) continue;
+        const valor = data[campo];
+        if (lista ? !Array.isArray(valor) : !valor || typeof valor !== 'object' || Array.isArray(valor)) {
+          throw new Error('Sección inválida en el respaldo: ' + campo);
+        }
+        cambios.set(clave, JSON.stringify(valor));
+      }
+      const fotos = data.fotos ?? [];
+      if (!Array.isArray(fotos) || fotos.some(foto =>
+        !foto || typeof foto.id !== 'string' || typeof foto.dataUrl !== 'string' ||
+        !/^data:image\//i.test(foto.dataUrl)
+      )) throw new Error('El respaldo contiene fotos inválidas.');
+
+      const visitaActiva = data.visitas.find(visita => visita?.id === data.visitaActivaId);
+      cambios.set(STORAGE_KEYS.VISITA_ACTUAL_ID, visitaActiva?.id ?? null);
+      for (const [clave, valor] of cambios) {
+        anteriores.set(clave, localStorage.getItem(clave));
+        if (valor === null) localStorage.removeItem(clave);
+        else localStorage.setItem(clave, valor);
+      }
+      if (fotos.length) await photoStorageService.importarFotos(fotos);
       return { exito: true };
-    } catch (e) {
-      return { exito: false, error: e.message };
+    } catch (error) {
+      try {
+        // Liberar primero el espacio de los nuevos valores, antes de restaurar los originales.
+        for (const clave of anteriores.keys()) localStorage.removeItem(clave);
+        for (const [clave, valor] of anteriores) {
+          if (valor !== null) localStorage.setItem(clave, valor);
+        }
+      } catch {
+        return { exito: false, error: 'La restauración quedó incompleta. Conserva el archivo de respaldo.' };
+      }
+      return { exito: false, error: error.message };
     }
   },
 

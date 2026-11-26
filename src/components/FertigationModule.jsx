@@ -8,7 +8,8 @@ import {
 import { crAgroDatabase } from '../data/crAgroDatabase';
 import { storageService } from '../services/storageService';
 import { geminiService } from '../services/geminiService';
-import { calcularDosisDual } from '../utils/doseCalculator';
+import { obtenerReferenciaNutricional, resolverCultivoNutricion } from '../data/cropNutrition';
+import { calcularDosisParaTanque } from '../utils/doseCalculator';
 import { FORMULAS_FERTIRRIEGO_BASE } from '../data/fertigationPrograms';
 import { 
   ETAPAS_FENOLOGICAS, 
@@ -193,7 +194,19 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
 
   const modalidadActualConfig = MODALIDADES.find(m => m.id === modalidadSeleccionada) || MODALIDADES[0];
   const todosFertilizantes = storageService.getTodosLosFertilizantes(modalidadSeleccionada);
-  const formulasDisponibles = storageService.getFormulasFertirriego(visita.lote?.cultivoId || 'fresa');
+  const cultivoId = resolverCultivoNutricion(visita.lote);
+  const referenciaNutricional = obtenerReferenciaNutricional(visita.lote);
+  const esFresa = cultivoId === 'fresa';
+  const etapasDisponibles = referenciaNutricional?.etapas.map(etapa => etapa.nombre) || ETAPAS_FENOLOGICAS;
+  const objetivosDisponibles = referenciaNutricional?.objetivos || OBJETIVOS_FERTILIZACION;
+  const formulasDisponibles = cultivoId ? storageService.getFormulasFertirriego(cultivoId) : [];
+  const abrirAsistenteNutricion = () => onOpenAi('fertirriego', {
+    semana: semanaActiva,
+    etapaFenologica: recomendacionSemana.etapaFenologica,
+    objetivoFertilizacion: recomendacionSemana.objetivoFertilizacion,
+    sistema: visita.lote?.sustrato,
+    area: visita.lote?.area
+  });
   const suplementosDisponibles = storageService.getSuplementosFertirriego();
 
   // Obtener lotes de la finca para el alcance
@@ -360,8 +373,8 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
     // Auto-generar dictamen técnico con la fundamentación del programa
     const salesTotales = Math.round((formula.totalSalesGramos || 1315) * (vol / 1000));
     setResultadoAnalisisEventoIa({
-      origen: formula.origen || 'Programa Oficial de Fresa (Llano Grande)',
-      analisisIa: `📋 FÓRMULA OFICIAL DEL PROGRAMA CARGADA: ${formula.nombre}\n\n• Etapa: ${formula.etapaFenologica || 'Definida'}\n• Objetivo Agronómico: ${formula.objetivoFertilizacion || 'Nutrición balanceada'}\n• CE esperada: ${formula.ceEstimada || '1.3'} mS/cm | pH: ${formula.phEstimado || '5.8'}\n• Concentración de sales: ${salesTotales} g / tanque ${vol} L (${(salesTotales/vol).toFixed(2)} g/L).\n\nFundamentación técnica: La mezcla en tanque directo a concentración diluida (< 2.0 g/L) mantiene la saturación de yeso < 40%, garantizando 100% de solubilidad sin riesgo de precipitación al respetar el orden de disolución indicado.`
+      origen: formula.origen || 'Fórmula guardada',
+      analisisIa: `📋 FÓRMULA OFICIAL DEL PROGRAMA CARGADA: ${formula.nombre}\n\n• Etapa: ${formula.etapaFenologica || 'Definida'}\n• Objetivo Agronómico: ${formula.objetivoFertilizacion || 'Nutrición balanceada'}\n• CE esperada: ${formula.ceEstimada || '1.3'} mS/cm | pH: ${formula.phEstimado || '5.8'}\n• Concentración de sales: ${salesTotales} g / tanque ${vol} L (${(salesTotales/vol).toFixed(2)} g/L).\n\nVerifica la compatibilidad con el agua y las fichas de las sales antes de preparar la mezcla.`
     });
   };
 
@@ -372,7 +385,8 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
 
   // --- LÓGICA DEL PANEL DE CARGA RÁPIDA DE FÓRMULAS F1 A F4 (CERO DIGITACIÓN) ---
   useEffect(() => {
-    const f = formulasDisponibles.find(item => item.id === panelFormulaId) || FORMULAS_FERTIRRIEGO_BASE[2];
+    if (!esFresa) return;
+    const f = formulasDisponibles.find(item => item.id === panelFormulaId);
     if (f) {
       const vol = Number(panelVolumenTanque) || 1000;
       const lineas = escalarFormulaPorVolumen(f, vol);
@@ -383,7 +397,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
       setPanelObservaciones(f.instruccionesPreparacion || '');
       setUnidadNuevaPanel(`g / tanque ${vol} L`);
     }
-  }, [panelFormulaId]);
+  }, [panelFormulaId, esFresa]);
 
   const handleSeleccionarFormulaTab = (formulaId) => {
     setPanelFormulaId(formulaId);
@@ -470,16 +484,14 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
   };
 
   const handleAgregarPlaguicidaPanel = (plag) => {
-    const vol = Number(panelVolumenTanque) || 1000;
-    const dual = calcularDosisDual(plag.dosisEstandar || '200 cc / 200 L');
-    const num = parseFloat((dual.dosisEstanon || '200').replace(/[^0-9.]/g, '')) || 200;
-    const dosisEscalada = Math.round((num / 200.0) * vol);
-    const esSolido = (plag.dosisEstandar || '').toLowerCase().includes('g') || 
-                     (plag.dosisEstandar || '').toLowerCase().includes('kg') || 
-                     (plag.dosisEstandar || '').toLowerCase().includes('wg') || 
-                     (plag.dosisEstandar || '').toLowerCase().includes('wp');
-    const unidadMedida = esSolido ? 'g' : 'cc';
-    const unidadTanque = `${unidadMedida} / tanque ${vol} L`;
+    const vol = Number(panelVolumenTanque);
+    const dosisTanque = calcularDosisParaTanque(plag.dosisEstandar, vol);
+    if (!dosisTanque) {
+      alert('Verifica la etiqueta e ingresa una dosis específica para este tanque.');
+      return;
+    }
+    const dosisEscalada = dosisTanque.cantidad;
+    const unidadTanque = `${dosisTanque.unidad} / tanque ${vol} L`;
 
     const nuevaLinea = {
       producto: plag.nombreComercial,
@@ -720,7 +732,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
   // Abrir modal para guardar fórmula personalizada
   const handleAbrirModalGuardarFormula = () => {
     setNombreNuevaFormula(nombreEvento ? `${nombreEvento} (Personalizada)` : 'Fórmula Personalizada');
-    setEtapaNuevaFormula(recomendacionSemana.etapaFenologica || 'Llenado, engrose y calibre de fruto');
+    setEtapaNuevaFormula(recomendacionSemana.etapaFenologica || etapasDisponibles[0]);
     setObjetivoNuevaFormula(objetivoAplicacion || 'Nutrición balanceada');
     setNotasNuevaFormula(observaciones || '');
     setMostrarModalGuardarFormula(true);
@@ -750,8 +762,8 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
       id: 'custom_form_' + Date.now(),
       codigo: 'FC' + Math.floor(Math.random() * 90 + 10),
       nombre: nombreNuevaFormula.trim(),
-      cultivoId: visita.lote?.cultivoId || 'fresa',
-      cultivoNombre: visita.lote?.cultivoNombre || 'Fresa (Fragaria x ananassa)',
+      cultivoId,
+      cultivoNombre: referenciaNutricional?.nombre || visita.lote?.cultivoNombre || 'Cultivo sin especificar',
       etapaFenologica: etapaNuevaFormula,
       objetivoFertilizacion: objetivoNuevaFormula,
       frecuenciaRecomendada: diaAplicacion,
@@ -824,6 +836,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
 
   // Proponer fórmula para Dosatron con IA
   const handleProponerFormulaDosatronIa = () => {
+    if (!esFresa) return;
     const prop = proponerFormulaDosatron({
       cultivo: visita.lote?.cultivoNombre || 'Fresa',
       etapaFenologica: recomendacionSemana.etapaFenologica || 'Llenado, engrose y calibre de fruto',
@@ -858,13 +871,13 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
         lineasProductos,
         lineasTanqueA,
         lineasTanqueB,
-        volumenAguaLitros: modalidadSeleccionada === 'tanque_directo' ? 1000 : null
+        volumenAguaLitros: modalidadSeleccionada === 'tanque_directo' ? Number(volumenTanqueDirecto) || null : null
       };
 
       const res = await geminiService.analizarAplicacionFertilizacionIndividual({
         aplicacion: appTemp,
-        cultivo: visita.lote?.cultivoNombre || 'Fresa',
-        etapaFenologica: recomendacionSemana.etapaFenologica || 'Llenado, engrose y calibre de fruto',
+        cultivo: referenciaNutricional?.nombre || visita.lote?.cultivoNombre || 'Cultivo sin especificar',
+        etapaFenologica: recomendacionSemana.etapaFenologica || 'No especificada',
         volumenTanqueMadre: Number(volumenTanqueMadre) || 1000,
         relacionInyeccion: relacionInyeccion
       });
@@ -977,9 +990,9 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
 
       // Se envían los eventos estructurados para auditar cada evento por separado (sin falsas incompatibilidades cruzadas de días distintos)
       const res = await geminiService.auditarNutricionFertirriego({
-        cultivo: visita.lote?.cultivoNombre || 'Cultivo',
-        etapaFenologica: recomendacionSemana.etapaFenologica || 'Llenado, engrose y calibre de fruto',
-        objetivoFertilizacion: recomendacionSemana.objetivoFertilizacion || 'Llenado de fruto y calibre comercial',
+        cultivo: referenciaNutricional?.nombre || visita.lote?.cultivoNombre || 'Cultivo sin especificar',
+        etapaFenologica: recomendacionSemana.etapaFenologica || 'No especificada',
+        objetivoFertilizacion: recomendacionSemana.objetivoFertilizacion || 'No especificado',
         semana: semanaActiva,
         modalidad: eventosDeSemana[0]?.modalidad || 'dosatron',
         lineasA: todasLineasA,
@@ -1023,11 +1036,12 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
           <p className="text-xs text-slate-500 mt-0.5">
             Selección directa de insumos en listas desplegables al tocar la celda. Alcance configurable por finca o lote.
           </p>
+          <p className="mt-1 text-xs text-amber-800">Los aportes calculados a partir de volúmenes de insumos líquidos usan densidades estimadas. Verifica la densidad de la ficha técnica antes de usar el resultado.</p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => onOpenAi('fertirriego')}
+            onClick={abrirAsistenteNutricion}
             className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100 transition flex items-center gap-1.5 active:scale-95"
             title="Consultar al Asistente IA para revisión o propuesta"
           >
@@ -1117,7 +1131,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                 type="text"
                 value={recomendacionSemana.etapaFenologica || ''}
                 onChange={(e) => handleActualizarEtapaYObjetivo(e.target.value, undefined)}
-                placeholder="Ej: Planta saliendo de cosecha, Floración..."
+                placeholder={etapasDisponibles[0]}
                 className="flex-1 bg-emerald-950/90 text-white placeholder:text-emerald-400/60 border border-emerald-600/70 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-[#acf847] outline-none"
               />
               <select
@@ -1129,7 +1143,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                 title="Seleccionar etapa predefinida"
               >
                 <option value="" disabled>Sugerencias...</option>
-                {ETAPAS_FENOLOGICAS.map((et, i) => (
+                {etapasDisponibles.map((et, i) => (
                   <option key={i} value={et}>{et}</option>
                 ))}
               </select>
@@ -1147,7 +1161,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                 type="text"
                 value={recomendacionSemana.objetivoFertilizacion || ''}
                 onChange={(e) => handleActualizarEtapaYObjetivo(undefined, e.target.value)}
-                placeholder="Ej: Promoción de floración, Llenado de fruto..."
+                placeholder={objetivosDisponibles[0]}
                 className="flex-1 bg-emerald-950/90 text-white placeholder:text-emerald-400/60 border border-emerald-600/70 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-[#acf847] outline-none"
               />
               <select
@@ -1159,7 +1173,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                 title="Seleccionar objetivo predefinido"
               >
                 <option value="" disabled>Sugerencias...</option>
-                {OBJETIVOS_FERTILIZACION.map((ob, i) => (
+                {objetivosDisponibles.map((ob, i) => (
                   <option key={i} value={ob}>{ob}</option>
                 ))}
               </select>
@@ -1327,8 +1341,25 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
         </div>
       )}
 
-      {/* PANEL INTERACTIVO DE CARGA RÁPIDA DE FÓRMULAS EQUILIBRADAS (F1 A F4) - CERO DIGITACIÓN */}
-      <div className="bg-gradient-to-br from-emerald-950 via-teal-950 to-slate-950 text-white p-4 sm:p-5 rounded-3xl shadow-xl border border-emerald-500/40 space-y-4">
+      {referenciaNutricional && (
+        <section className="space-y-3 rounded-2xl border border-emerald-200 bg-white p-4">
+          <h3 className="text-base font-bold text-emerald-950">Fertilización de {referenciaNutricional.nombre.toLowerCase()}</h3>
+          <p className="text-sm text-slate-700">{referenciaNutricional.alcance}</p>
+          <dl className="grid gap-2 sm:grid-cols-3">
+            {referenciaNutricional.etapas.map(({ nombre, criterio }) => (
+              <div key={nombre} className="rounded-xl bg-emerald-50 p-3">
+                <dt className="text-sm font-bold text-emerald-950">{nombre}</dt>
+                <dd className="mt-1 text-xs text-slate-700">{criterio}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-xs text-slate-700">{referenciaNutricional.referencia}</p>
+          <p className="text-xs text-slate-700"><strong>Datos para ajustar el plan.</strong> {referenciaNutricional.datos}</p>
+          <a className="text-xs font-semibold text-emerald-800 underline" href={referenciaNutricional.url} target="_blank" rel="noreferrer">{referenciaNutricional.fuente}</a>
+        </section>
+      )}
+
+      {esFresa && <div className="bg-gradient-to-br from-emerald-950 via-teal-950 to-slate-950 text-white p-4 sm:p-5 rounded-3xl shadow-xl border border-emerald-500/40 space-y-4">
         {/* Encabezado */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/15 pb-3">
           <div className="flex items-center gap-3">
@@ -1786,17 +1817,14 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                         return (
                           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 max-h-64 overflow-y-auto pt-1">
                             {plagsFiltrados.map(p => {
-                              const dual = calcularDosisDual(p.dosisEstandar || '200 cc / 200 L');
-                              const num = parseFloat((dual.dosisEstanon || '200').replace(/[^0-9.]/g, '')) || 200;
-                              const dosisCalc = Math.round((num / 200.0) * panelVolumenTanque);
-                              const esSolido = (p.dosisEstandar || '').toLowerCase().includes('g') || (p.dosisEstandar || '').toLowerCase().includes('kg');
-                              const uMedida = esSolido ? 'g' : 'cc';
+                              const dosisTanque = calcularDosisParaTanque(p.dosisEstandar, panelVolumenTanque);
 
                               return (
                                 <button
                                   key={p.id}
                                   type="button"
                                   onClick={() => handleAgregarPlaguicidaPanel(p)}
+                                  disabled={!dosisTanque}
                                   className="p-2.5 rounded-xl border border-purple-200 hover:border-purple-600 hover:bg-purple-50 text-left transition group active:scale-95 flex flex-col justify-between bg-white shadow-xs"
                                 >
                                   <div>
@@ -1818,7 +1846,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                                     </p>
                                   </div>
                                   <div className="mt-2 pt-1.5 border-t border-purple-100 flex items-center justify-between text-[10.5px]">
-                                    <span className="font-mono font-bold text-purple-900">+{dosisCalc} {uMedida}</span>
+                                    <span className="font-mono font-bold text-purple-900">{dosisTanque ? `${dosisTanque.cantidad} ${dosisTanque.unidad}` : 'Dosis pendiente de verificar'}</span>
                                     <span className="text-purple-700 font-extrabold group-hover:underline">+ Agregar</span>
                                   </div>
                                 </button>
@@ -1999,7 +2027,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
             </div>
           );
         })()}
-      </div>
+      </div>}
 
       {/* Botones de Modalidades */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
@@ -2442,10 +2470,10 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
               <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 p-3.5 rounded-2xl border-2 border-emerald-300 shadow-xs space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="text-xl">🍓</span>
+                    <Droplets className="h-5 w-5 text-emerald-700" />
                     <div>
                       <label className="block text-xs font-black text-emerald-950">
-                        Cargar Fórmula Predefinida / Programa de Fresa:
+                        Cargar fórmula para el cultivo del lote
                       </label>
                       <span className="text-[10.5px] text-emerald-700 font-sans block">
                         Jala automáticamente productos, dosis calculadas para el tanque, etapa fenológica y objetivo técnico.
@@ -2470,13 +2498,13 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                     className="flex-1 text-xs font-bold text-slate-900 border-2 border-emerald-400 rounded-xl p-2.5 bg-white outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
                   >
                     <option value="">-- 📋 Toque aquí para seleccionar fórmula (F1, F2, F3, F4 o guardadas) --</option>
-                    <optgroup label="🍓 Programa Oficial de Fresa (Llano Grande de Cartago)">
+                    {esFresa && <optgroup label="Programa de fresa (Llano Grande de Cartago)">
                       {formulasDisponibles.filter(f => f.esOficial).map(f => (
                         <option key={f.id} value={f.id}>
                           {f.codigo}: {f.nombre} ({f.etapaFenologica})
                         </option>
                       ))}
-                    </optgroup>
+                    </optgroup>}
                     {formulasDisponibles.some(f => f.esPersonalizada) && (
                       <optgroup label="⭐ Fórmulas Personalizadas Guardadas por el Agrónomo">
                         {formulasDisponibles.filter(f => f.esPersonalizada).map(f => (
@@ -2707,11 +2735,11 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
 
                     <button
                       type="button"
-                      onClick={handleProponerFormulaDosatronIa}
+                      onClick={esFresa ? handleProponerFormulaDosatronIa : abrirAsistenteNutricion}
                       className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-bold hover:from-blue-700 hover:to-indigo-700 shadow-sm flex items-center gap-1.5 transition active:scale-95"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>✨ Proponer Fórmula IA para Dosatron</span>
+                      <span>{esFresa ? 'Proponer fórmula de fresa para Dosatron' : 'Consultar ajuste para Dosatron'}</span>
                     </button>
                   </div>
                 )}
@@ -3430,7 +3458,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                   required
                   value={nombreNuevaFormula}
                   onChange={(e) => setNombreNuevaFormula(e.target.value)}
-                  placeholder="Ej: F5 - Fresa Floración Alta San Rafael + Trichoderma"
+                  placeholder="Ej. Programa de establecimiento del lote"
                   className="w-full text-xs font-bold border border-slate-300 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
@@ -3445,7 +3473,7 @@ export default function FertigationModule({ visita, onUpdateVisita, onOpenAi }) 
                     onChange={(e) => setEtapaNuevaFormula(e.target.value)}
                     className="w-full text-xs border border-slate-300 rounded-xl p-2 outline-none bg-white font-medium"
                   >
-                    {ETAPAS_FENOLOGICAS.map((et, i) => (
+                    {etapasDisponibles.map((et, i) => (
                       <option key={i} value={et}>{et}</option>
                     ))}
                   </select>

@@ -275,6 +275,7 @@ export const crAgroDatabase = {
       "icono": "🫑",
       "variedades": [
         "Nathalie",
+        "Dulcitico",
         "Margarita",
         "Lamuyo",
         "Aristotle",
@@ -331,6 +332,15 @@ export const crAgroDatabase = {
         "Streptomyces scabies (Sarna)",
         "Tecia solanivora (Polilla)"
       ]
+    },
+    {
+      "id": "cebolla",
+      "nombre": "Cebolla (Allium cepa)",
+      "icono": "🧅",
+      "variedades": ["Aquarius", "Granex 33", "Gladalan Brown", "Regia", "Sonic"],
+      "rangoPh": "Según análisis de suelo",
+      "rangoCe": "Según suelo y agua",
+      "problemasComunes": []
     },
     {
       "id": "hortalizas",

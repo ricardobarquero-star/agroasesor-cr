@@ -6,28 +6,27 @@
  * "LA ÚLTIMA DECISIÓN LA TOMA EL INGENIERO AGRÓNOMO"
  */
 
-import { storageService } from './storageService';
+import { storageService } from './storageService.js';
+import { obtenerReferenciaNutricional, resumirReferenciaNutricional } from '../data/cropNutrition.js';
 import { 
   calcularNutrientesTotales, 
   auditarIncompatibilidadQuimica, 
   auditarObjetivoFenologico,
   registrarFertilizanteDinamico,
   buscarRiquezaFertilizante
-} from './nutritionCalculatorService';
+} from './nutritionCalculatorService.js';
 
-// Modelos ordenados por prioridad (incorporando Gemini 4.0 Aragon como máxima generación y precisión)
+function contextoNutricional(lote) {
+  const resumen = resumirReferenciaNutricional(obtenerReferenciaNutricional(lote));
+  return resumen ? `Referencia de Costa Rica para el cultivo activo:\n${resumen}\nUsa únicamente la referencia pertinente al sistema del lote. Distingue kg/ha de nutriente, dosis de producto, concentración final y concentración de tanque madre. Da primero un criterio para la etapa, las mediciones y los datos faltantes. Si esos datos impiden calcular una dosis, solicita los valores necesarios. Cita la fuente cuando la uses.` : '';
+}
+
+const MODELO_PREDETERMINADO = 'gemini-3.8-flash';
+// Modelos de texto documentados por Google, en orden de preferencia.
 const MODELOS_DISPONIBLES = [
-  'gemini-4.0-aragon',
-  'gemini-4.0-flash',
-  'gemini-3.8-flash',
+  MODELO_PREDETERMINADO,
   'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemini-3.0-flash',
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
-  'gemini-1.5-flash',
-  'gemini-1.5-pro'
+  'gemini-3.5-flash-lite'
 ];
 
 /**
@@ -145,21 +144,12 @@ export const geminiService = {
   setApiKey(key) {
     const cleanKey = (key || '').trim();
     localStorage.setItem('agroasesor_gemini_api_key', cleanKey);
-    // Predeterminar al motor Gemini 4.0 Aragon si no hay modelo configurado
-    if (!localStorage.getItem('agroasesor_gemini_model')) {
-      this.setModel('gemini-4.0-aragon');
-    }
   },
 
   getModel() {
     const saved = localStorage.getItem('agroasesor_gemini_model');
-    // Si el modelo guardado era el antiguo 3.8 fijado de forma automática, migrar transparentemente a Gemini 4.0 Aragon
-    if (saved === 'gemini-3.8-flash' && !localStorage.getItem('agroasesor_gemini_model_explicit')) {
-      localStorage.setItem('agroasesor_gemini_model', 'gemini-4.0-aragon');
-      return 'gemini-4.0-aragon';
-    }
-    if (saved) return saved;
-    return 'gemini-4.0-aragon';
+    if (!saved || ['gemini-4.0-aragon', 'gemini-4.0-flash'].includes(saved)) return MODELO_PREDETERMINADO;
+    return saved;
   },
 
   setModel(model, explicit = true) {
@@ -188,7 +178,7 @@ export const geminiService = {
       return { exito: false, error: 'Por favor ingrese una clave de API antes de probar.' };
     }
 
-    const modeloTarget = modeloPersonalizado || this.getModel() || 'gemini-4.0-aragon';
+    const modeloTarget = modeloPersonalizado || this.getModel();
 
     const testBody = {
       contents: [{ parts: [{ text: 'Responde únicamente con la palabra "CONECTADO" si recibes este mensaje de prueba.' }] }]
@@ -206,7 +196,7 @@ export const geminiService = {
       }
       return {
         exito: true,
-        mensaje: `¡Conexión exitosa con Google Gemini (${res.modeloUsado === 'gemini-4.0-aragon' ? 'Gemini 4.0 Aragon' : res.modeloUsado})! Motor IA de alta precisión agronómica verificado y activo.`,
+        mensaje: `¡Conexión exitosa con Google Gemini (${res.modeloUsado})! Motor IA de alta precisión agronómica verificado y activo.`,
         respuesta: res.texto.trim(),
         modelo: res.modeloUsado
       };
@@ -230,17 +220,17 @@ export const geminiService = {
     const heuristica = this.obtenerHeuristicaInsumo(nombreLimpio);
 
     const apiKey = this.getApiKey();
-    if (!apiKey || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    if (!apiKey || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       // Guardar con heurística offline
       storageService.registrarInsumoSiNoExiste({
         nombreComercial: nombreLimpio,
         categoria: heuristica.categoria,
         codigoFracIrac: heuristica.codigoFracIrac,
-        dosis: heuristica.dosisEstandar,
+        dosis: '',
         ingredienteActivo: heuristica.ingredienteActivo,
         esFertilizante: heuristica.esFertilizante
       });
-      return { ...heuristica, origen: 'Heurística Agronómica Offline' };
+      return { ...heuristica, dosisEstandar: '', origen: 'Estimación local pendiente de verificar' };
     }
 
     // Consulta en vivo a Gemini para precisión oficial
@@ -257,12 +247,12 @@ export const geminiService = {
             nombreComercial: nombreLimpio,
             categoria: parsed.categoria || heuristica.categoria,
             codigoFracIrac: parsed.codigoFracIrac || heuristica.codigoFracIrac,
-            dosis: parsed.dosisEstandar || heuristica.dosisEstandar,
+            dosis: '',
             ingredienteActivo: parsed.ingredienteActivo || heuristica.ingredienteActivo,
             casaComercial: 'Investigado por IA',
             esFertilizante: parsed.esFertilizante || false
           });
-          return { ...parsed, origen: `Investigado con Gemini (${res.modeloUsado})` };
+          return { ...parsed, dosisEstandar: '', origen: `Gemini (${res.modeloUsado}), pendiente de verificar` };
         }
       }
     } catch (e) {
@@ -273,11 +263,11 @@ export const geminiService = {
       nombreComercial: nombreLimpio,
       categoria: heuristica.categoria,
       codigoFracIrac: heuristica.codigoFracIrac,
-      dosis: heuristica.dosisEstandar,
+      dosis: '',
       ingredienteActivo: heuristica.ingredienteActivo,
       esFertilizante: heuristica.esFertilizante
     });
-    return { ...heuristica, origen: 'Heurística Agronómica' };
+    return { ...heuristica, dosisEstandar: '', origen: 'Estimación local pendiente de verificar' };
   },
 
   /**
@@ -372,8 +362,11 @@ export const geminiService = {
   /**
    * Consulta multimodal o de texto a la API de Gemini
    */
-  async consultarAsistente({ modulo, contexto, imagenBase64 = null, promptUsuario = '' }) {
+  async consultarAsistente({ modulo, contexto = {}, imagenBase64 = null, promptUsuario = '' }) {
     const apiKey = this.getApiKey();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { sugerencias: this.generarRespuestaOffline({ modulo, contexto, promptUsuario }) };
+    }
     if (!apiKey) {
       return {
         error: 'No se ha configurado la API Key de Gemini. Ingrésela en Ajustes para activar el asistente en tiempo real.',
@@ -383,7 +376,7 @@ export const geminiService = {
 
     const systemPrompt = `
 Eres el Copiloto Agronómico de Inteligencia Artificial para el Ingeniero Agrónomo Ricardo Manuel Barquero Chacón (Colegiado Ord. 5896, Costa Rica).
-El Ing. Barquero es un consultor de alto nivel especializado en fresa, flores de corte (crisantemo, clavel, rosa, gypsophila, gerbera), chile dulce, tomate, papa y hortalizas en Costa Rica.
+El Ing. Barquero es un consultor de alto nivel especializado en fresa, flores de corte (crisantemo, clavel, rosa, gypsophila, gerbera), cebolla, chile dulce, tomate, papa y hortalizas en Costa Rica.
 
 REGLAS DE ORO OBLIGATORIAS:
 1. "LA ÚLTIMA DECISIÓN LA TOMA EL INGENIERO AGRÓNOMO". Eres su apoyo técnico y auditor consultivo.
@@ -413,6 +406,8 @@ REGLAS DE ORO OBLIGATORIAS:
 [MÓDULO DE TRABAJO: ${modulo.toUpperCase()}]
 [CONTEXTO TÉCNICO DE LA VISITA]:
 ${JSON.stringify(contexto, null, 2)}
+
+${contextoNutricional(contexto)}
 
 [SOLICITUD O PREGUNTA DEL ING. RICARDO BARQUERO]:
 ${promptUsuario || 'Revisar la información de este módulo, verificar compatibilidad agronómica, rotación anti-resistencia FRAC/IRAC o balance nutricional para Costa Rica.'}
@@ -546,7 +541,7 @@ ${promptUsuario || 'Revisar la información de este módulo, verificar compatibi
 
     // Si hay clave y conexión, enriquecer con Gemini
     const apiKey = this.getApiKey();
-    if (!apiKey || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    if (!apiKey || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       return { ...resultadoLocal, origen: 'Auditoría Heurística Agronómica (Offline)' };
     }
 
@@ -595,14 +590,15 @@ Responde en viñetas concisas y profesionales.`;
     };
 
     const apiKey = this.getApiKey();
-    if (!apiKey || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    if (!apiKey || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       return resultadoLocal;
     }
 
     try {
       const prompt = `Actúa como especialista senior en Fertirriego y Nutrición Vegetal en Costa Rica para el Ing. Ricardo Barquero.
 Audita la siguiente formulación de fertilización para la Semana ${semana}:
-- Cultivo: ${cultivo || 'Fresa / Cultivo general'}
+- Cultivo: ${cultivo || 'Cultivo sin especificar'}
+${contextoNutricional({ cultivoNombre: cultivo })}
 - Etapa Fenológica: ${etapaFenologica || 'No especificada'}
 - Objetivo de Fertilización: ${objetivoFertilizacion || 'Nutrición balanceada'}
 - Modalidad: ${modalidad}
@@ -689,7 +685,7 @@ Por favor, en 3 viñetas agronómicas muy claras y concisas:
     };
 
     const apiKey = this.getApiKey();
-    if (!apiKey || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    if (!apiKey || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       const localData = inferenciaOffline();
       registrarFertilizanteDinamico(nombreLimpio, localData);
       return {
@@ -817,7 +813,7 @@ Responde ÚNICAMENTE un JSON con este formato exacto (sin markdown extra, solo e
     };
 
     const apiKey = this.getApiKey();
-    if (!apiKey || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    if (!apiKey || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       return resultadoLocal;
     }
 
@@ -826,6 +822,7 @@ Responde ÚNICAMENTE un JSON con este formato exacto (sin markdown extra, solo e
 Audita esta aplicación de fertilización INDIVIDUAL (se realiza en el día "${aplicacion.dia || 'programado'}", NO se mezcla con otras aplicaciones de la semana):
 
 - Cultivo: ${cultivo}
+${contextoNutricional({ cultivoNombre: cultivo })}
 - Etapa Fenológica: ${etapaFenologica}
 - Día y Evento: ${aplicacion.nombre || 'Aplicación'} (${aplicacion.dia || 'Día único'})
 - Modalidad: ${aplicacion.modalidad === 'dosatron' ? `Dosatron (Tanque Madre ${volumenTanqueMadre} L, Inyección ${relacionInyeccion})` : `Tanque Directo (${aplicacion.volumenAguaLitros || 'N/A'} L de agua)`}
@@ -844,7 +841,7 @@ Estequiometría de esta aplicación:
 Por favor proporciona un dictamen agronómico conciso en 3 secciones:
 1. **Cumplimiento del Objetivo**: ¿Esta aplicación logrará el objetivo ("${aplicacion.objetivo}") para la etapa de "${etapaFenologica}"? (Sí / Parcialmente / No, con explicación agronómica de 2 líneas).
 2. **Sugerencias de Ajuste y Dosis**: Qué concentraciones o dosis sugiere modificar para esta aplicación específica.
-3. **Justificación Técnica y Compatibilidad**: Justificación agronómica del ajuste, confirmando que NO hay incompatibilidades ni taponamiento de goteros en esta mezcla.`;
+3. **Justificación Técnica y Compatibilidad**: Identifica incompatibilidades posibles y qué mediciones o verificaciones hacen falta para evaluar la mezcla.`;
 
       const requestBody = { contents: [{ parts: [{ text: prompt }] }] };
       const res = await llamarApiGeminiConCascada({ key: apiKey, requestBody });
@@ -866,7 +863,12 @@ Por favor proporciona un dictamen agronómico conciso en 3 secciones:
    * Respuestas agronómicas inteligentes 100% offline cuando no hay internet en la finca
    */
   generarRespuestaOffline({ modulo, contexto, promptUsuario = '' }) {
-    const cultivo = contexto.cultivoNombre || 'Cultivo';
+    const referencia = obtenerReferenciaNutricional(contexto);
+    const cultivo = referencia?.nombre || contexto.cultivoNombre || 'Cultivo';
+    if (referencia && ['fertirriego', 'general'].includes(modulo)) {
+      const etapa = contexto.etapaFenologica ? `Etapa registrada: ${contexto.etapaFenologica}\n\n` : '';
+      return `Fertilización de ${cultivo} · Referencia disponible sin conexión\n\n${etapa}${resumirReferenciaNutricional(referencia)}`;
+    }
 
     if (modulo === 'plaguicidas') {
       return `

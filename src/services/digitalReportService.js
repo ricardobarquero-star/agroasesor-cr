@@ -5,7 +5,7 @@
  * Criterio agronómico profesional: Ing. Agr. Ricardo Manuel Barquero Chacón (Col. 5896)
  */
 
-import { calcularDosisDual } from '../utils/doseCalculator.js';
+import { obtenerDosisDeLinea } from '../utils/doseCalculator.js';
 import { calcularNutrientesTotales, calcularDetalleCuadroFertilizacion, normalizarSalDosisUnidad } from './nutritionCalculatorService.js';
 
 /**
@@ -553,9 +553,7 @@ export function generarHtmlReporte(datos = {}) {
 
                   <div class="mix-list">
                     ${(app.ordenMezcla || []).map((l, lIdx) => {
-                      const dual = calcularDosisDual(l.dosis || '');
-                      const dLitro = l.dosisLitro || dual.dosisLitro;
-                      const dEstanon = l.dosisEstanon || dual.dosisEstanon;
+                      const { dosisLitro: dLitro, dosisEstanon: dEstanon, notaDosis } = obtenerDosisDeLinea(l);
 
                       return `
                         <div class="mix-item">
@@ -568,6 +566,7 @@ export function generarHtmlReporte(datos = {}) {
                               ` : ''}
                             </div>
 
+                            ${notaDosis ? `<p>${escapeHtml(notaDosis)}</p>` : ''}
                             <div class="dose-dual-box">
                               <div class="dose-chip litro-chip">
                                 <span class="dose-chip-lbl">💧 Por Litro:</span>

@@ -9,7 +9,7 @@ import { crAgroDatabase } from '../data/crAgroDatabase';
 import { storageService } from '../services/storageService';
 import { geminiService } from '../services/geminiService';
 import SfeCatalogModal from './SfeCatalogModal';
-import { calcularDosisDual, convertirLitroAEstanon, convertirEstanonALitro } from '../utils/doseCalculator';
+import { calcularDosisDual } from '../utils/doseCalculator';
 
 export default function PesticideModule({ visita, onUpdateVisita, onOpenAi }) {
   const [semanaActiva, setSemanaActiva] = useState(1);
@@ -112,7 +112,6 @@ export default function PesticideModule({ visita, onUpdateVisita, onOpenAi }) {
         const nuevas = [...lineasMezcla];
         nuevas[idx].tipo = res.categoria || nuevas[idx].tipo;
         nuevas[idx].fracIrac = res.codigoFracIrac || nuevas[idx].fracIrac;
-        nuevas[idx].dosis = res.dosisEstandar || nuevas[idx].dosis;
         nuevas[idx].funcion = res.blancoBiologico || res.ingredienteActivo || nuevas[idx].funcion;
         setLineasMezcla(nuevas);
       }
@@ -1278,16 +1277,9 @@ export default function PesticideModule({ visita, onUpdateVisita, onOpenAi }) {
                               const val = e.target.value;
                               const nuevo = [...lineasMezcla];
                               nuevo[idx].dosisLitro = val;
-                              // Auto-calcular estañón de 200 L al digitar dosis por litro
-                              const num = parseFloat(val.replace(/,/g, '.'));
-                              if (!isNaN(num) && num > 0) {
-                                const unit = val.toLowerCase().includes('g') ? 'g' : 'cc';
-                                const calcEstanon = `${Number((num * 200).toFixed(1))} ${unit} / 200 L`;
-                                nuevo[idx].dosisEstanon = calcEstanon;
-                                nuevo[idx].dosis = `${val} (${calcEstanon})`;
-                              } else {
-                                nuevo[idx].dosis = val;
-                              }
+                              const dual = calcularDosisDual(val);
+                              nuevo[idx].dosisEstanon = dual.dosisEstanon === '—' ? '' : dual.dosisEstanon;
+                              nuevo[idx].dosis = val;
                               setLineasMezcla(nuevo);
                             }}
                             placeholder="1.5 cc/L"
@@ -1304,16 +1296,9 @@ export default function PesticideModule({ visita, onUpdateVisita, onOpenAi }) {
                               const val = e.target.value;
                               const nuevo = [...lineasMezcla];
                               nuevo[idx].dosisEstanon = val;
-                              // Auto-calcular dosis por litro al digitar estañón
-                              const num = parseFloat(val.replace(/,/g, '.'));
-                              if (!isNaN(num) && num > 0) {
-                                const unit = val.toLowerCase().includes('g') || val.toLowerCase().includes('kg') ? 'g/L' : 'cc/L';
-                                const calcLitro = `${Number((num / 200).toFixed(2))} ${unit}`;
-                                nuevo[idx].dosisLitro = calcLitro;
-                                nuevo[idx].dosis = `${calcLitro} (${val})`;
-                              } else {
-                                nuevo[idx].dosis = val;
-                              }
+                              const dual = calcularDosisDual(val);
+                              nuevo[idx].dosisLitro = dual.dosisLitro === '—' ? '' : dual.dosisLitro;
+                              nuevo[idx].dosis = val;
                               setLineasMezcla(nuevo);
                             }}
                             placeholder="300 cc / 200 L"

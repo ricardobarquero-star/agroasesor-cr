@@ -17,16 +17,23 @@ export default function SettingsModal({ isOpen, onClose, onDataReload }) {
     setTimeout(() => setGuardadoExito(false), 2500);
   };
 
-  const handleExportBackup = () => {
-    storageService.exportarRespaldoJSON();
+  const handleExportBackup = async () => {
+    try {
+      await storageService.exportarRespaldoJSON();
+    } catch (error) {
+      alert('No se pudo crear el respaldo. ' + error.message);
+      return;
+    }
   };
 
   const handleImportBackup = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (evt) => {
-      const res = storageService.importarRespaldoJSON(evt.target.result);
+    reader.onerror = () => alert('No se pudo leer el archivo de respaldo.');
+    reader.onload = async (evt) => {
+      if (!confirm('¿Restaurar los datos de este respaldo? Los apartados incluidos reemplazarán los datos actuales.')) return;
+      const res = await storageService.importarRespaldoJSON(evt.target.result);
       if (res.exito) {
         alert('Respaldo restaurado con éxito.');
         if (onDataReload) onDataReload();
@@ -35,6 +42,7 @@ export default function SettingsModal({ isOpen, onClose, onDataReload }) {
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
   };
 
   return (
@@ -95,14 +103,7 @@ export default function SettingsModal({ isOpen, onClose, onDataReload }) {
                 onChange={(e) => setModeloGemini(e.target.value)}
                 className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
               >
-                <option value="gemini-4.0-aragon">🚀 Gemini 4.0 Aragon (Última Generación / Máxima Precisión)</option>
-                <option value="gemini-4.0-flash">⚡ Gemini 4.0 Flash</option>
-                <option value="gemini-3.8-flash">⚡ Gemini 3.8 Flash (Claves AQ.Ab...)</option>
-                <option value="gemini-3.6-flash">⚡ Gemini 3.6 Flash</option>
-                <option value="gemini-3.5-flash">⚡ Gemini 3.5 Flash</option>
-                <option value="gemini-2.5-flash">⚡ Gemini 2.5 Flash</option>
-                <option value="gemini-2.0-flash">⚡ Gemini 2.0 Flash</option>
-                <option value="gemini-1.5-flash">⚡ Gemini 1.5 Flash</option>
+                {geminiService.getModelosDisponibles().map(modelo => <option key={modelo} value={modelo}>{modelo}</option>)}
               </select>
               <button
                 onClick={handleSaveKey}

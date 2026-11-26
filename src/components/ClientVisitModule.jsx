@@ -952,7 +952,12 @@ export default function ClientVisitModule({
                                       recomendacionesFertirriego: snap.recFertirriegoFiltradas || snap.recomendacionesFertirriego || [],
                                       recomendacionesPlaguicidas: snap.recPlaguicidasFiltradas || snap.recomendacionesPlaguicidas || []
                                     };
-                                    storageService.guardarVisitaActiva(visitaRestaurada);
+                                    try {
+                                      storageService.guardarVisitaActiva(visitaRestaurada);
+                                    } catch {
+                                      alert('No se pudo guardar la visita restaurada. Se conserva el historial anterior.');
+                                      return;
+                                    }
                                     onSelectVisita(visitaRestaurada);
                                     setClienteExpediente(null);
                                   } else {

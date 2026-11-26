@@ -6,6 +6,7 @@ import {
 import ClientVisitModule from './components/ClientVisitModule';
 import FindingsModule from './components/FindingsModule';
 import FertigationModule from './components/FertigationModule';
+import { resolverCultivoNutricion } from './data/cropNutrition';
 import PesticideModule from './components/PesticideModule';
 import ReportModule from './components/ReportModule';
 import AiAssistantModal from './components/AiAssistantModal';
@@ -23,6 +24,7 @@ export default function App() {
   const [climaCargando, setClimaCargando] = useState(false);
   const [showAiModal, setShowAiModal] = useState(false);
   const [aiModuleContext, setAiModuleContext] = useState('general');
+  const [aiDetalles, setAiDetalles] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showSfeModal, setShowSfeModal] = useState(false);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -77,12 +79,16 @@ export default function App() {
 
   const handleUpdateVisita = (nuevaVisita) => {
     setVisita(nuevaVisita);
-    storageService.guardarVisitaActiva(nuevaVisita);
+    try {
+      storageService.guardarVisitaActiva(nuevaVisita);
+    } catch {
+      alert('No se guardaron los últimos cambios. Permanecen abiertos en esta pantalla.');
+    }
   };
 
   const handleSelectVisita = (v) => {
     setVisita(v);
-    storageService.guardarVisitaActiva(v);
+    storageService.setVisitaActivaId(v.id);
     setActiveTab('hallazgos');
   };
 
@@ -91,8 +97,9 @@ export default function App() {
     setActiveTab('hallazgos'); // Redirigir de inmediato a documentar hallazgos
   };
 
-  const handleOpenAi = (modulo) => {
+  const handleOpenAi = (modulo, detalles = null) => {
     setAiModuleContext(modulo);
+    setAiDetalles(detalles);
     setShowAiModal(true);
   };
 
@@ -279,6 +286,7 @@ export default function App() {
 
           {activeTab === 'fertirriego' && (
             <FertigationModule
+              key={`${visita.id}:${visita.lote?.id ?? ''}:${resolverCultivoNutricion(visita.lote)}`}
               visita={visita}
               onUpdateVisita={handleUpdateVisita}
               onOpenAi={handleOpenAi}
@@ -303,7 +311,7 @@ export default function App() {
 
           {activeTab === 'configuracion' && (
             <SettingsView
-              onDataReload={() => setVisita(storageService.getVisitaActiva())}
+              onDataReload={(restaurado) => restaurado ? window.location.reload() : setVisita(storageService.getVisitaActiva())}
             />
           )}
         </ErrorBoundary>
@@ -388,16 +396,21 @@ export default function App() {
 
       {/* MODALES FLOTANTES */}
       <AiAssistantModal
+        key={`${visita.id}:${visita.lote?.id ?? ''}:${resolverCultivoNutricion(visita.lote)}:${aiModuleContext}:${aiDetalles?.semana ?? ''}`}
         isOpen={showAiModal}
         onClose={() => setShowAiModal(false)}
         modulo={aiModuleContext}
         contexto={{
-          cultivoId: visita?.lote?.cultivoId,
-          cultivoNombre: visita.lote?.cultivoNombre,
+          cultivoId: resolverCultivoNutricion(visita.lote),
+          ...aiDetalles,
+          cultivoNombre: crAgroDatabase.cultivos.find(cultivo => cultivo.id === resolverCultivoNutricion(visita.lote))?.nombre || visita.lote?.cultivoNombre,
           variedad: visita.lote?.variedad,
-          finca: visita?.finca?.nombre,
-          lote: visita?.lote?.nombre,
-          clima: visita.clima,
+          clima: visita.clima && {
+            temperaturaActual: visita.clima.temperaturaActual,
+            humedadRelativa: visita.clima.humedadRelativa,
+            lluviaAcumulada7Dias: visita.clima.lluviaAcumulada7Dias,
+            altitud: visita.clima.altitud
+          },
           totalHallazgos: (visita.hallazgos || []).length
         }}
       />
@@ -405,7 +418,7 @@ export default function App() {
       <SettingsModal
         isOpen={showSettings}
         onClose={() => setShowSettings(false)}
-        onDataReload={() => setVisita(storageService.getVisitaActiva())}
+        onDataReload={() => window.location.reload()}
       />
 
       <SfeCatalogModal
