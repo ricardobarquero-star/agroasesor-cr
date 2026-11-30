@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'agroasesor-shell-';
-const CACHE_NAME = CACHE_PREFIX + '1db51fb1d6492a4d';
-const ASSETS = ["assets/html2canvas-DK21sf7q.js","assets/index-BYcHIvqz.js","assets/index-BnFsjCz8.css","assets/index.es-CHo8VlO0.js","assets/purify.es-7fJ1DZ6H.js"];
+const CACHE_NAME = CACHE_PREFIX + '2341c8785d92ce07';
+const ASSETS = ["assets/html2canvas-CrTRXgGz.js","assets/index-BIW4ZIy9.css","assets/index-CcQDr7zP.js","assets/index.es-RaMNU9Yd.js","assets/purify.es-7fJ1DZ6H.js"];
 const inicio = new URL('index.html', self.registration.scope);
 
 self.addEventListener('install', (event) => {
